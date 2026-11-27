@@ -18,6 +18,8 @@ public interface RecipeService {
 
     RecipeResponse getRecipeById(Long id);
 
+    RecipeResponse getRecipeById(Long id, Long viewerId, boolean viewerIsAdmin);
+
     RecipeResponse updateRecipe(Long id, RecipeRequest request, Long userId);
 
     void deleteRecipe(Long id, Long userId);

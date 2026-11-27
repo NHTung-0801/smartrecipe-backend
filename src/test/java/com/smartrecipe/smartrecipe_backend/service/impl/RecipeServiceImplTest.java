@@ -4,11 +4,14 @@ import com.smartrecipe.smartrecipe_backend.dto.request.RecipeRequest;
 import com.smartrecipe.smartrecipe_backend.dto.response.JournalResponse;
 import com.smartrecipe.smartrecipe_backend.dto.response.RecipeResponse;
 import com.smartrecipe.smartrecipe_backend.entity.Recipe;
+import com.smartrecipe.smartrecipe_backend.entity.Ingredient;
+import com.smartrecipe.smartrecipe_backend.entity.RecipeIngredient;
 import com.smartrecipe.smartrecipe_backend.entity.RecipeLike;
 import com.smartrecipe.smartrecipe_backend.entity.RecipeStep;
 import com.smartrecipe.smartrecipe_backend.entity.User;
 import com.smartrecipe.smartrecipe_backend.enums.RecipeStatus;
 import com.smartrecipe.smartrecipe_backend.exception.UnauthorizedException;
+import com.smartrecipe.smartrecipe_backend.exception.BadRequestException;
 import com.smartrecipe.smartrecipe_backend.repository.*;
 import com.smartrecipe.smartrecipe_backend.service.CloudinaryService;
 import com.smartrecipe.smartrecipe_backend.service.PantryService;
@@ -22,6 +25,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -80,6 +84,45 @@ class RecipeServiceImplTest {
                 .isInstanceOf(UnauthorizedException.class);
 
         verify(recipeRepository, never()).save(any());
+    }
+
+    @Test
+    void changeStatusRejectsNonOwnerWithUnauthorizedException() {
+        Recipe recipe = recipe(10L, owner, RecipeStatus.PRIVATE);
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+
+        assertThatThrownBy(() -> service.changeStatus(10L, RecipeStatus.PUBLIC, otherUser.getId()))
+                .isInstanceOf(UnauthorizedException.class);
+
+        verify(recipeRepository, never()).save(any());
+    }
+
+    @Test
+    void createRecipeByRegularUserWithPublicStatusConvertsToPendingReview() {
+        User regularUser = User.builder().id(10L).username("member").role(com.smartrecipe.smartrecipe_backend.enums.Role.USER).build();
+        when(userRepository.findById(10L)).thenReturn(Optional.of(regularUser));
+        when(recipeRepository.save(any(Recipe.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RecipeRequest req = minimalRequest();
+        req.setStatus(RecipeStatus.PUBLIC);
+
+        RecipeResponse res = service.createRecipe(req, 10L);
+
+        assertThat(res.getStatus()).isEqualTo(RecipeStatus.PENDING_REVIEW);
+    }
+
+    @Test
+    void createRecipeByAdminWithPublicStatusRemainsPublicImmediately() {
+        User adminUser = User.builder().id(99L).username("admin").role(com.smartrecipe.smartrecipe_backend.enums.Role.ADMIN).build();
+        when(userRepository.findById(99L)).thenReturn(Optional.of(adminUser));
+        when(recipeRepository.save(any(Recipe.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RecipeRequest req = minimalRequest();
+        req.setStatus(RecipeStatus.PUBLIC);
+
+        RecipeResponse res = service.createRecipe(req, 99L);
+
+        assertThat(res.getStatus()).isEqualTo(RecipeStatus.PUBLIC);
     }
 
     @Test
@@ -207,6 +250,83 @@ class RecipeServiceImplTest {
         assertThat(recipe.getLikeCount()).isZero();
         verify(recipeLikeRepository).deleteByUserIdAndRecipeId(otherUser.getId(), 10L);
         verify(recipeRepository).save(recipe);
+    }
+
+    @Test
+    void privateRecipeIsHiddenFromAnonymousViewer() {
+        Recipe recipe = recipe(10L, owner, RecipeStatus.PRIVATE);
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+
+        assertThatThrownBy(() -> service.getRecipeById(10L, null, false))
+                .isInstanceOf(com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.getRecipeById(10L))
+                .isInstanceOf(com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    void deletedRecipeIsHiddenFromSingleArgGetRecipeById() {
+        Recipe recipe = recipe(10L, owner, RecipeStatus.DELETED);
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+
+        assertThatThrownBy(() -> service.getRecipeById(10L))
+                .isInstanceOf(com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    void privateRecipeIsVisibleToItsOwner() {
+        Recipe recipe = recipe(10L, owner, RecipeStatus.PRIVATE);
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+
+        assertThat(service.getRecipeById(10L, owner.getId(), false).getId()).isEqualTo(10L);
+    }
+
+    @Test
+    void deletedRecipeIsHiddenEvenFromItsOwnerAndAdmin() {
+        Recipe recipe = recipe(10L, owner, RecipeStatus.DELETED);
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+
+        assertThatThrownBy(() -> service.getRecipeById(10L, owner.getId(), false))
+                .isInstanceOf(com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.getRecipeById(10L, 999L, true))
+                .isInstanceOf(com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException.class);
+    }
+
+    @Test
+    void pendingRecipeIsVisibleToAdmin() {
+        Recipe recipe = recipe(10L, owner, RecipeStatus.PENDING_REVIEW);
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+
+        assertThat(service.getRecipeById(10L, 999L, true).getId()).isEqualTo(10L);
+    }
+
+    @Test
+    void nutritionUsesGramsForLiquidIngredient() {
+        Ingredient oil = Ingredient.builder().id(282L).name("Dầu bơ").baseUnit("ml")
+                .caloriesPer100g(new BigDecimal("884")).build();
+        Recipe recipe = recipe(10L, owner, RecipeStatus.PUBLIC);
+        recipe.getIngredients().add(RecipeIngredient.builder().ingredient(oil)
+                .amount(new BigDecimal("100")).unit("ml").build());
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+        when(unitNormalizationService.toGrams(new BigDecimal("100"), "ml", oil))
+                .thenReturn(new BigDecimal("92"));
+
+        RecipeResponse response = service.getRecipeById(10L);
+
+        assertThat(response.getNutrition().getTotalCalories()).isEqualByComparingTo("813.28");
+    }
+
+    @Test
+    void unsupportedUnitDoesNotInventNutrition() {
+        Ingredient vegetable = Ingredient.builder().id(5L).name("Rau").baseUnit("g")
+                .caloriesPer100g(new BigDecimal("30")).build();
+        Recipe recipe = recipe(10L, owner, RecipeStatus.PUBLIC);
+        recipe.getIngredients().add(RecipeIngredient.builder().ingredient(vegetable)
+                .amount(BigDecimal.ONE).unit("nhánh").build());
+        when(recipeRepository.findById(10L)).thenReturn(Optional.of(recipe));
+        when(unitNormalizationService.toGrams(BigDecimal.ONE, "nhánh", vegetable))
+                .thenThrow(new BadRequestException("Không thể quy đổi đơn vị"));
+
+        assertThat(service.getRecipeById(10L).getNutrition()).isNull();
     }
 
     private RecipeRequest minimalRequest() {

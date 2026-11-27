@@ -3,11 +3,13 @@ package com.smartrecipe.smartrecipe_backend.service;
 import com.smartrecipe.smartrecipe_backend.entity.Recipe;
 import com.smartrecipe.smartrecipe_backend.entity.RecipeIngredient;
 import com.smartrecipe.smartrecipe_backend.entity.RecipeStep;
+import com.smartrecipe.smartrecipe_backend.enums.RecipeStatus;
 import com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException;
 import com.smartrecipe.smartrecipe_backend.repository.RecipeRepository;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.xwpf.usermodel.*;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -19,9 +21,23 @@ public class RecipeExportService {
 
     private final RecipeRepository recipeRepository;
 
+    @Transactional(readOnly = true)
     public byte[] exportRecipeToWord(Long recipeId) {
+        return exportRecipeToWord(recipeId, null, false);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportRecipeToWord(Long recipeId, Long viewerId, boolean viewerIsAdmin) {
         Recipe recipe = recipeRepository.findById(recipeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy công thức"));
+
+        boolean isOwner = viewerId != null && recipe.getAuthor() != null
+                && viewerId.equals(recipe.getAuthor().getId());
+        boolean canViewNonPublic = viewerIsAdmin || isOwner;
+        if (recipe.getStatus() == RecipeStatus.DELETED
+                || (recipe.getStatus() != RecipeStatus.PUBLIC && !canViewNonPublic)) {
+            throw new ResourceNotFoundException("Không tìm thấy công thức");
+        }
 
         try (XWPFDocument document = new XWPFDocument();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {

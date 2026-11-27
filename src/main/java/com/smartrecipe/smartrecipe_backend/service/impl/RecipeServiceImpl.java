@@ -9,6 +9,7 @@ import com.smartrecipe.smartrecipe_backend.dto.response.*;
 import com.smartrecipe.smartrecipe_backend.entity.*;
 import com.smartrecipe.smartrecipe_backend.enums.RecipeStatus;
 import com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException;
+import com.smartrecipe.smartrecipe_backend.exception.BadRequestException;
 import com.smartrecipe.smartrecipe_backend.exception.UnauthorizedException;
 import com.smartrecipe.smartrecipe_backend.repository.*;
 import com.smartrecipe.smartrecipe_backend.repository.UserRepository;
@@ -62,8 +63,10 @@ public class RecipeServiceImpl implements RecipeService {
         User author = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng với ID: " + userId));
 
-        // Nếu user gửi PUBLIC → chuyển sang PENDING_REVIEW (chờ Admin duyệt)
-        RecipeStatus finalStatus = request.getStatus() == RecipeStatus.PUBLIC
+        // Nếu user thường gửi PUBLIC → chuyển sang PENDING_REVIEW (chờ Admin duyệt)
+        // Nếu người đăng là ADMIN → được đăng PUBLIC trực tiếp
+        boolean isAdmin = author.getRole() == com.smartrecipe.smartrecipe_backend.enums.Role.ADMIN;
+        RecipeStatus finalStatus = (request.getStatus() == RecipeStatus.PUBLIC && !isAdmin)
                 ? RecipeStatus.PENDING_REVIEW
                 : request.getStatus();
 
@@ -145,8 +148,22 @@ public class RecipeServiceImpl implements RecipeService {
     @Override
     @Transactional(readOnly = true)
     public RecipeResponse getRecipeById(Long id) {
+        return getRecipeById(id, null, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RecipeResponse getRecipeById(Long id, Long viewerId, boolean viewerIsAdmin) {
         Recipe recipe = recipeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy công thức với ID: " + id));
+
+        boolean isOwner = viewerId != null && recipe.getAuthor() != null
+                && viewerId.equals(recipe.getAuthor().getId());
+        boolean canViewNonPublic = viewerIsAdmin || isOwner;
+        if (recipe.getStatus() == RecipeStatus.DELETED
+                || (recipe.getStatus() != RecipeStatus.PUBLIC && !canViewNonPublic)) {
+            throw new ResourceNotFoundException("Không tìm thấy công thức với ID: " + id);
+        }
         return mapToDetailResponse(recipe);
     }
 
@@ -162,9 +179,10 @@ public class RecipeServiceImpl implements RecipeService {
         recipe.setTitle(request.getTitle());
         recipe.setDescription(request.getDescription());
         recipe.setBaseServings(request.getBaseServings());
-        // Nếu user muốn chuyển sang PUBLIC → PENDING_REVIEW để admin duyệt
-        // Chỉ ADMIN (qua AdminController) mới được set trực tiếp PUBLIC
-        RecipeStatus updateStatus = request.getStatus() == RecipeStatus.PUBLIC
+        // Nếu user thường muốn chuyển sang PUBLIC → PENDING_REVIEW để admin duyệt
+        // Nếu tác giả là ADMIN → được set trực tiếp PUBLIC
+        boolean isAdmin = recipe.getAuthor().getRole() == com.smartrecipe.smartrecipe_backend.enums.Role.ADMIN;
+        RecipeStatus updateStatus = (request.getStatus() == RecipeStatus.PUBLIC && !isAdmin)
                 ? RecipeStatus.PENDING_REVIEW
                 : request.getStatus();
         recipe.setStatus(updateStatus);
@@ -273,12 +291,13 @@ public class RecipeServiceImpl implements RecipeService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy công thức với ID: " + id));
 
         if (!recipe.getAuthor().getId().equals(userId)) {
-            throw new RuntimeException("Bạn không có quyền thay đổi trạng thái công thức này");
+            throw new UnauthorizedException("Bạn không có quyền thay đổi trạng thái công thức này");
         }
 
-        // Nếu user muốn đăng PUBLIC → chuyển sang PENDING_REVIEW để Admin kiểm duyệt
-        // Chỉ Admin (qua AdminController) mới được set trực tiếp PUBLIC
-        RecipeStatus finalStatus = (status == RecipeStatus.PUBLIC)
+        // Nếu user thường muốn đăng PUBLIC → chuyển sang PENDING_REVIEW để Admin kiểm duyệt
+        // Nếu tác giả là ADMIN → được set trực tiếp PUBLIC
+        boolean isAdmin = recipe.getAuthor().getRole() == com.smartrecipe.smartrecipe_backend.enums.Role.ADMIN;
+        RecipeStatus finalStatus = (status == RecipeStatus.PUBLIC && !isAdmin)
                 ? RecipeStatus.PENDING_REVIEW
                 : status;
 
@@ -577,6 +596,17 @@ public class RecipeServiceImpl implements RecipeService {
 
     // ==================== MAPPING ====================
 
+    private BigDecimal toBaseUnitOrNull(RecipeIngredient recipeIngredient) {
+        try {
+            return unitNormalizationService.toBaseUnit(
+                    recipeIngredient.getAmount(), recipeIngredient.getUnit(), recipeIngredient.getIngredient());
+        } catch (BadRequestException e) {
+            log.warn("Không thể quy đổi nguyên liệu '{}' sang baseUnit '{}': {}",
+                    recipeIngredient.getIngredient().getName(), recipeIngredient.getIngredient().getBaseUnit(), e.getMessage());
+            return null;
+        }
+    }
+
     private RecipeResponse mapToDetailResponse(Recipe recipe) {
         List<RecipeStepResponse> stepResponses = recipe.getSteps().stream()
                 .map(s -> RecipeStepResponse.builder()
@@ -595,6 +625,8 @@ public class RecipeServiceImpl implements RecipeService {
                         .ingredientName(ri.getIngredient().getName())
                         .amount(ri.getAmount())
                         .unit(ri.getUnit())
+                        .amountInBaseUnit(toBaseUnitOrNull(ri))
+                        .baseUnit(ri.getIngredient().getBaseUnit())
                         .aisleId(ri.getIngredient().getAisle() != null ? ri.getIngredient().getAisle().getId().longValue() : null)
                         .aisleName(ri.getIngredient().getAisle() != null ? ri.getIngredient().getAisle().getName() : null)
                         .build())
@@ -691,19 +723,13 @@ public class RecipeServiceImpl implements RecipeService {
                 Ingredient ing = ri.getIngredient();
                 if (ing == null || ri.getAmount() == null) continue;
 
-                // Quy đổi amount về gram
-                BigDecimal amountInGrams = ri.getAmount();
-                if (ri.getUnit() != null && !"g".equalsIgnoreCase(ri.getUnit()) && !"gram".equalsIgnoreCase(ri.getUnit())) {
-                    if (unitNormalizationService != null) {
-                        try {
-                            amountInGrams = unitNormalizationService.toBaseUnit(ri.getAmount(), ri.getUnit(), ing);
-                        } catch (Exception e) {
-                            // Mặc định coi 1 unit = 100g nếu không có quy đổi cụ thể
-                            amountInGrams = ri.getAmount().multiply(new BigDecimal("100"));
-                        }
-                    } else {
-                        amountInGrams = ri.getAmount().multiply(new BigDecimal("100"));
-                    }
+                BigDecimal amountInGrams;
+                try {
+                    amountInGrams = unitNormalizationService.toGrams(ri.getAmount(), ri.getUnit(), ing);
+                } catch (BadRequestException e) {
+                    log.warn("Không tính được dinh dưỡng cho nguyên liệu '{}' với đơn vị '{}': {}",
+                            ing.getName(), ri.getUnit(), e.getMessage());
+                    return null;
                 }
 
                 BigDecimal ratio = amountInGrams.divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP);

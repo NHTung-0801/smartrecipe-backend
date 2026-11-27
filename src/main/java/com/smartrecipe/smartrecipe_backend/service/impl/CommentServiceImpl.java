@@ -8,6 +8,7 @@ import com.smartrecipe.smartrecipe_backend.entity.RecipeComment;
 import com.smartrecipe.smartrecipe_backend.entity.User;
 import com.smartrecipe.smartrecipe_backend.enums.NotificationType;
 import com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException;
+import com.smartrecipe.smartrecipe_backend.exception.UnauthorizedException;
 import com.smartrecipe.smartrecipe_backend.repository.RecipeCommentRepository;
 import com.smartrecipe.smartrecipe_backend.repository.RecipeRepository;
 import com.smartrecipe.smartrecipe_backend.repository.UserRepository;
@@ -110,7 +111,7 @@ public class CommentServiceImpl implements CommentService {
 
         // Chỉ chủ sở hữu mới được sửa
         if (!comment.getUser().getId().equals(userId)) {
-            throw new RuntimeException("Bạn không có quyền sửa bình luận này");
+            throw new UnauthorizedException("Bạn không có quyền sửa bình luận này");
         }
 
         comment.setContent(request.getContent());
@@ -126,7 +127,7 @@ public class CommentServiceImpl implements CommentService {
         // Chỉ chủ sở hữu hoặc chủ công thức mới được xóa
         if (!comment.getUser().getId().equals(userId) &&
                 !comment.getRecipe().getAuthor().getId().equals(userId)) {
-            throw new RuntimeException("Bạn không có quyền xóa bình luận này");
+            throw new UnauthorizedException("Bạn không có quyền xóa bình luận này");
         }
 
         commentRepository.delete(comment);

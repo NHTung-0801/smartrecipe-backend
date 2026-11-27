@@ -8,9 +8,11 @@ import com.smartrecipe.smartrecipe_backend.entity.RecipeComment;
 import com.smartrecipe.smartrecipe_backend.entity.User;
 import com.smartrecipe.smartrecipe_backend.enums.NotificationType;
 import com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException;
+import com.smartrecipe.smartrecipe_backend.exception.UnauthorizedException;
 import com.smartrecipe.smartrecipe_backend.repository.NotificationRepository;
 import com.smartrecipe.smartrecipe_backend.service.NotificationService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 @Transactional
@@ -47,7 +50,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông báo: " + notificationId));
 
         if (!notification.getRecipient().getId().equals(userId)) {
-            throw new RuntimeException("Bạn không có quyền sửa thông báo này");
+            throw new UnauthorizedException("Bạn không có quyền sửa thông báo này");
         }
 
         notification.setIsRead(true);
@@ -80,8 +83,11 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     public void createNotificationSafe(User recipient, User actor, Recipe recipe, RecipeComment comment, NotificationType type, String message) {
-        // Delegate — self-notification guard is already in createNotification
-        createNotification(recipient, actor, recipe, comment, type, message);
+        try {
+            createNotification(recipient, actor, recipe, comment, type, message);
+        } catch (Exception e) {
+            log.warn("Không thể tạo thông báo ({}): {}", type, e.getMessage());
+        }
     }
 
     private NotificationResponse mapToResponse(Notification n) {

@@ -41,6 +41,18 @@ public class RecipeController {
                 .getId();
     }
 
+    private record ViewerContext(Long viewerId, boolean viewerIsAdmin) {}
+
+    private ViewerContext resolveViewer(Principal principal) {
+        if (principal == null) {
+            return new ViewerContext(null, false);
+        }
+        var viewer = userRepository.findByUsername(principal.getName())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        boolean isAdmin = viewer.getRole() == com.smartrecipe.smartrecipe_backend.enums.Role.ADMIN;
+        return new ViewerContext(viewer.getId(), isAdmin);
+    }
+
     // ==================== CRUD ====================
 
     @PostMapping
@@ -53,8 +65,11 @@ public class RecipeController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<RecipeResponse> getRecipeById(@PathVariable Long id) {
-        RecipeResponse response = recipeService.getRecipeById(id);
+    public ResponseEntity<RecipeResponse> getRecipeById(
+            @PathVariable Long id,
+            Principal principal) {
+        ViewerContext viewer = resolveViewer(principal);
+        RecipeResponse response = recipeService.getRecipeById(id, viewer.viewerId(), viewer.viewerIsAdmin());
         return ResponseEntity.ok(response);
     }
 
@@ -88,8 +103,11 @@ public class RecipeController {
     }
 
     @GetMapping("/{id}/export/word")
-    public ResponseEntity<byte[]> exportRecipeToWord(@PathVariable Long id) {
-        byte[] docBytes = recipeExportService.exportRecipeToWord(id);
+    public ResponseEntity<byte[]> exportRecipeToWord(
+            @PathVariable Long id,
+            Principal principal) {
+        ViewerContext viewer = resolveViewer(principal);
+        byte[] docBytes = recipeExportService.exportRecipeToWord(id, viewer.viewerId(), viewer.viewerIsAdmin());
         
         org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
         headers.setContentType(org.springframework.http.MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
