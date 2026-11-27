@@ -183,7 +183,7 @@ public class GroceryController {
     public ResponseEntity<Map<String, Object>> generateFromRecipe(
             Principal principal,
             @PathVariable Long recipeId,
-            @RequestParam(defaultValue = "1") int servings) {
+            @RequestParam(required = false) Integer servings) {
         GroceryListResponse list = groceryService.generateFromRecipe(getUserId(principal), recipeId, servings);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
                 "data", list,

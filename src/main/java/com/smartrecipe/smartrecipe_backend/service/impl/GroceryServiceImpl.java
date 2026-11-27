@@ -17,6 +17,7 @@ import com.smartrecipe.smartrecipe_backend.service.GroceryService;
 import com.smartrecipe.smartrecipe_backend.service.PantryService;
 import com.smartrecipe.smartrecipe_backend.service.UnitNormalizationService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class GroceryServiceImpl implements GroceryService {
@@ -266,7 +268,6 @@ public class GroceryServiceImpl implements GroceryService {
                     
                     LocalDate expiry = resolveDefaultExpiry(item.getIngredient().getAisle());
                     pantryRequest.setExpiryDate(expiry);
-                    pantryRequest.setLowStockThreshold(BigDecimal.ZERO);
                     pantryService.addOrUpdateItem(userId, pantryRequest);
                 }
             }
@@ -315,6 +316,15 @@ public class GroceryServiceImpl implements GroceryService {
     public GroceryListResponse generateFromRecipe(Long userId, Long recipeId, Integer servings) {
         Recipe recipe = recipeRepository.findById(recipeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy công thức"));
+        if (servings == null || servings <= 0) {
+            servings = recipe.getBaseServings();
+        }
+        if (recipe.getBaseServings() == null || recipe.getBaseServings() <= 0) {
+            throw new BadRequestException("Công thức có số khẩu phần không hợp lệ");
+        }
+        BigDecimal servingRatio = BigDecimal.valueOf(servings)
+                .divide(BigDecimal.valueOf(recipe.getBaseServings()), MC);
+
         List<RecipeIngredient> recipeIngredients = recipeIngredientRepository.findByRecipeId(recipeId);
 
         // Get or create active list
@@ -346,13 +356,26 @@ public class GroceryServiceImpl implements GroceryService {
             groceryListRecipeRepository.save(newLink);
         }
 
-        // Convert recipe ingredients (combine same ingredient)
+        // Convert recipe ingredients (combine same ingredient); skip unconvertible units instead of failing the whole list
         Map<Long, BigDecimal> aggregated = new LinkedHashMap<>();
         Map<Long, Ingredient> ingredientMap = new HashMap<>();
+        List<String> skippedIngredients = new ArrayList<>();
         for (RecipeIngredient ri : recipeIngredients) {
             Ingredient ing = ri.getIngredient();
+            BigDecimal inBase;
+            try {
+                inBase = unitNormalizationService.toBaseUnit(ri.getAmount(), ri.getUnit(), ing)
+                        .multiply(servingRatio, MC);
+            } catch (BadRequestException e) {
+                log.warn("Bỏ qua nguyên liệu '{}' ({} {}) khi tạo danh sách đi chợ cho recipe={}: {}",
+                        ing.getName(), ri.getAmount(), ri.getUnit(), recipeId, e.getMessage());
+                String amountText = ri.getAmount() != null ? ri.getAmount().stripTrailingZeros().toPlainString() : "";
+                String unitText = ri.getUnit() != null ? ri.getUnit().trim() : "";
+                String detail = (amountText + " " + unitText).trim();
+                skippedIngredients.add(detail.isEmpty() ? ing.getName() : ing.getName() + " (" + detail + ")");
+                continue;
+            }
             ingredientMap.put(ing.getId(), ing);
-            BigDecimal inBase = unitNormalizationService.toBaseUnit(ri.getAmount(), ri.getUnit(), ing);
             aggregated.merge(ing.getId(), inBase, BigDecimal::add);
         }
 
@@ -394,7 +417,9 @@ public class GroceryServiceImpl implements GroceryService {
             }
         }
 
-        return toListResponse(list);
+        GroceryListResponse response = toListResponse(list);
+        response.setSkippedIngredients(skippedIngredients);
+        return response;
     }
 
     @Override
@@ -470,8 +495,10 @@ public class GroceryServiceImpl implements GroceryService {
     // ---------- HELPERS ----------
 
     private BigDecimal aggregatePantryQuantity(Long userId, Long ingredientId) {
+        LocalDate today = LocalDate.now();
         List<UserPantry> lots = pantryRepository.findByUserIdAndIngredientIdOrderByExpiryDateAsc(userId, ingredientId);
         return lots.stream()
+                .filter(lot -> lot.getExpiryDate() == null || !lot.getExpiryDate().isBefore(today))
                 .map(UserPantry::getQuantityAvailable)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }

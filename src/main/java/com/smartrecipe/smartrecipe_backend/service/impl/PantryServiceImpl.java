@@ -110,15 +110,13 @@ public class PantryServiceImpl implements PantryService {
         java.math.BigDecimal quantityBase = unitNormalizationService.toBaseUnit(
                 request.getQuantityAvailable(), request.getUnit(), pantry.getIngredient());
         java.math.BigDecimal thresholdBase = request.getLowStockThreshold() == null
-                ? pantry.getLowStockThreshold()
+                ? null
                 : unitNormalizationService.toBaseUnit(
                         request.getLowStockThreshold(), request.getUnit(), pantry.getIngredient());
 
         pantry.setQuantityAvailable(quantityBase);
         pantry.setExpiryDate(request.getExpiryDate());
-        if (thresholdBase != null) {
-            pantry.setLowStockThreshold(thresholdBase);
-        }
+        pantry.setLowStockThreshold(thresholdBase);
 
         return mapToResponse(pantryRepository.save(pantry));
     }
@@ -302,19 +300,22 @@ public class PantryServiceImpl implements PantryService {
     }
 
     private LocalDate calculateExpiryDate(Ingredient ingredient) {
-        if (ingredient.getAisle() != null) {
-            String aisleName = ingredient.getAisle().getName();
-            if (aisleName.contains("Rau củ")) {
-                return LocalDate.now().plusDays(4);
-            } else if (aisleName.contains("Thịt")) {
-                return LocalDate.now().plusDays(3);
-            } else if (aisleName.contains("Sữa")) {
-                return LocalDate.now().plusDays(7);
-            } else if (aisleName.contains("Gia vị")) {
-                return LocalDate.now().plusMonths(3);
-            }
+        if (ingredient == null || ingredient.getAisle() == null || ingredient.getAisle().getId() == null) {
+            return null;
         }
-        return null;
+        LocalDate today = LocalDate.now();
+        return switch (ingredient.getAisle().getId()) {
+            case 1 -> today.plusDays(4);      // Rau củ
+            case 2 -> today.plusDays(3);      // Thịt & Gia cầm
+            case 3 -> today.plusDays(2);      // Hải sản
+            case 4 -> today.plusMonths(3);    // Gia vị & Nước chấm
+            case 5 -> today.plusMonths(6);    // Đồ khô & Gạo
+            case 6 -> today.plusDays(7);      // Sữa & Trứng
+            case 7 -> today.plusDays(5);      // Trái cây
+            case 8 -> today.plusMonths(6);    // Dầu mỡ & Chất béo
+            case 9 -> today.plusMonths(3);    // Các loại Hạt
+            default -> null;
+        };
     }
 
     private java.math.BigDecimal resolveThreshold(
@@ -379,9 +380,13 @@ public class PantryServiceImpl implements PantryService {
                 continue;
             }
 
-            // Tìm các lô trong kho, sort theo expiryDate ASC (FEFO)
+            // Tìm các lô còn hạn trong kho, sort theo expiryDate ASC (FEFO) — bỏ qua lô đã hết hạn
+            LocalDate today = LocalDate.now();
             List<UserPantry> lots = pantryRepository
-                    .findByUserIdAndIngredientIdOrderByExpiryDateAsc(userId, ingredient.getId());
+                    .findByUserIdAndIngredientIdOrderByExpiryDateAsc(userId, ingredient.getId())
+                    .stream()
+                    .filter(lot -> lot.getExpiryDate() == null || !lot.getExpiryDate().isBefore(today))
+                    .collect(Collectors.toList());
 
             if (lots.isEmpty()) {
                 // Edge case: nguyên liệu không có trong kho → skip

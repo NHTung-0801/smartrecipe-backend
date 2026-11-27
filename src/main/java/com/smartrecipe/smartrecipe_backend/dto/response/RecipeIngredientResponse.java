@@ -18,6 +18,8 @@ public class RecipeIngredientResponse {
     private String ingredientImageUrl;
     private BigDecimal amount;
     private String unit;
+    private BigDecimal amountInBaseUnit;
+    private String baseUnit;
     private Long aisleId;
     private String aisleName;
 }

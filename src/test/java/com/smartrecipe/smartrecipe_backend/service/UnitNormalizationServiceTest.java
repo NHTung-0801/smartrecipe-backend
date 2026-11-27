@@ -65,6 +65,49 @@ class UnitNormalizationServiceTest {
                 .hasMessageContaining("Không thể quy đổi đơn vị");
     }
 
+    @Test
+    void ingredientRuleOverridesGenericRuleRegardlessOfRepositoryOrder() {
+        Ingredient oil = ingredient(282L, "Dầu bơ", "g");
+        UnitConversion generic = conversion("ml", "g", "1");
+        UnitConversion specific = conversion("ml", "g", "0.92");
+        specific.setIngredient(oil);
+
+        when(repository.findByIngredientIdOrIngredientIsNull(282L))
+                .thenReturn(List.of(generic, specific), List.of(specific, generic));
+
+        assertThat(service.toBaseUnit(new BigDecimal("100"), "ml", oil))
+                .isEqualByComparingTo("92");
+        assertThat(service.toBaseUnit(new BigDecimal("100"), "ml", oil))
+                .isEqualByComparingTo("92");
+    }
+
+    @Test
+    void ingredientRuleAlsoOverridesReverseGenericEdge() {
+        Ingredient oil = ingredient(282L, "Dầu bơ", "ml");
+        UnitConversion generic = conversion("ml", "g", "1");
+        UnitConversion specific = conversion("ml", "g", "0.92");
+        specific.setIngredient(oil);
+        when(repository.findByIngredientIdOrIngredientIsNull(282L))
+                .thenReturn(List.of(generic, specific));
+
+        assertThat(service.toBaseUnit(new BigDecimal("92"), "gram", oil))
+                .isEqualByComparingTo("100");
+    }
+
+    @Test
+    void convertsToGramsEvenWhenIngredientBaseUnitIsMilliliters() {
+        Ingredient oil = ingredient(282L, "Dầu bơ", "ml");
+        UnitConversion density = conversion("ml", "g", "0.92");
+        density.setIngredient(oil);
+        when(repository.findByIngredientIdOrIngredientIsNull(282L))
+                .thenReturn(List.of(density));
+
+        assertThat(service.toGrams(new BigDecimal("100"), "ml", oil))
+                .isEqualByComparingTo("92");
+        assertThat(service.toGrams(new BigDecimal("100"), "gram", oil))
+                .isEqualByComparingTo("100");
+    }
+
     private Ingredient ingredient(Long id, String name, String baseUnit) {
         return Ingredient.builder().id(id).name(name).baseUnit(baseUnit).build();
     }

@@ -39,8 +39,17 @@ public class UnitNormalizationService {
 
     /** Quy đổi số lượng sang baseUnit của nguyên liệu; hỗ trợ cạnh đảo và chuỗi quy đổi ngắn. */
     public BigDecimal toBaseUnit(BigDecimal quantity, String inputUnit, Ingredient ingredient) {
+        return convert(quantity, inputUnit, ingredient.getBaseUnit(), ingredient);
+    }
+
+    /** Dinh dưỡng trong Ingredient được lưu theo 100 g, kể cả khi baseUnit là ml. */
+    public BigDecimal toGrams(BigDecimal quantity, String inputUnit, Ingredient ingredient) {
+        return convert(quantity, inputUnit, "g", ingredient);
+    }
+
+    private BigDecimal convert(BigDecimal quantity, String inputUnit, String targetUnit, Ingredient ingredient) {
         String source = normalize(inputUnit);
-        String target = normalize(ingredient.getBaseUnit());
+        String target = normalize(targetUnit);
         if (source.equals(target)) {
             return quantity;
         }
@@ -63,12 +72,18 @@ public class UnitNormalizationService {
         }
 
         throw new BadRequestException("Không thể quy đổi đơn vị '" + inputUnit + "' sang '"
-                + ingredient.getBaseUnit() + "' cho nguyên liệu " + ingredient.getName());
+                + targetUnit + "' cho nguyên liệu " + ingredient.getName());
     }
 
     private Map<String, List<Edge>> buildGraph(Long ingredientId) {
         Map<String, List<Edge>> graph = new HashMap<>();
-        for (UnitConversion conversion : conversionRepository.findByIngredientIdOrIngredientIsNull(ingredientId)) {
+        // BFS chọn đường cùng độ dài theo thứ tự cạnh, nên đặt quy tắc riêng
+        // trước quy tắc chung cho cả chiều thuận lẫn chiều đảo.
+        List<UnitConversion> conversions = conversionRepository.findByIngredientIdOrIngredientIsNull(ingredientId)
+                .stream()
+                .sorted(Comparator.comparing(conversion -> conversion.getIngredient() == null))
+                .toList();
+        for (UnitConversion conversion : conversions) {
             String from = normalize(conversion.getFromUnit());
             String to = normalize(conversion.getToUnit());
             graph.computeIfAbsent(from, ignored -> new ArrayList<>())

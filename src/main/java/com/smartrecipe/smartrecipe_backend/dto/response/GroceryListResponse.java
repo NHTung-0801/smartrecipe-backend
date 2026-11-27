@@ -21,6 +21,8 @@ public class GroceryListResponse {
     private List<RecipeSource> recipeSources;
     private long totalItems;
     private long purchasedItems;
+    @Builder.Default
+    private List<String> skippedIngredients = List.of();
     private LocalDateTime createdAt;
     private LocalDateTime completedAt;
 
