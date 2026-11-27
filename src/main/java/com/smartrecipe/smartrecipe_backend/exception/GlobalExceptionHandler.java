@@ -3,6 +3,8 @@ package com.smartrecipe.smartrecipe_backend.exception;
 import com.smartrecipe.smartrecipe_backend.dto.response.ApiResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -53,6 +55,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AiServiceException.class)
     public ResponseEntity<ApiResponse<Void>> handleAiServiceException(AiServiceException ex, WebRequest request) {
         return new ResponseEntity<>(ApiResponse.error(ex.getMessage(), "AI_SERVICE_UNAVAILABLE"), HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    @ExceptionHandler({RedisConnectionFailureException.class, RedisSystemException.class})
+    public ResponseEntity<ApiResponse<Void>> handleRedisFailure(RuntimeException ex) {
+        return new ResponseEntity<>(ApiResponse.error(
+                "Dịch vụ tạm thời chưa sẵn sàng. Vui lòng thử lại sau.", "REDIS_UNAVAILABLE"),
+                HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     // @PreAuthorize từ chối -> phải là 403, không phải 500.

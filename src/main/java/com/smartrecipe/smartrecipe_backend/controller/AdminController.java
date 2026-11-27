@@ -16,6 +16,7 @@ import com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException;
 import com.smartrecipe.smartrecipe_backend.repository.*;
 import com.smartrecipe.smartrecipe_backend.service.UserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -383,6 +384,7 @@ public class AdminController {
      * Thêm mới nguyên liệu trực tiếp từ Admin (chuẩn hóa đầy đủ dinh dưỡng và kệ hàng)
      */
     @PostMapping("/ingredients")
+    @CacheEvict(value = {"ingredients_search", "ingredients_by_aisle", "ingredient"}, allEntries = true)
     public ResponseEntity<ApiResponse<Map<String, Object>>> createIngredient(
             @RequestBody Map<String, Object> body) {
 
@@ -431,6 +433,7 @@ public class AdminController {
      * Cập nhật dinh dưỡng và thông tin nguyên liệu
      */
     @PatchMapping("/ingredients/{id}")
+    @CacheEvict(value = {"ingredients_search", "ingredients_by_aisle", "ingredient"}, allEntries = true)
     public ResponseEntity<ApiResponse<Void>> updateIngredient(
             @PathVariable Long id,
             @RequestBody Map<String, Object> body) {
@@ -467,6 +470,7 @@ public class AdminController {
      * Xóa nguyên liệu
      */
     @DeleteMapping("/ingredients/{id}")
+    @CacheEvict(value = {"ingredients_search", "ingredients_by_aisle", "ingredient"}, allEntries = true)
     public ResponseEntity<ApiResponse<Void>> deleteIngredient(@PathVariable Long id) {
         if (!ingredientRepository.existsById(id))
             throw new ResourceNotFoundException("Không tìm thấy nguyên liệu ID: " + id);

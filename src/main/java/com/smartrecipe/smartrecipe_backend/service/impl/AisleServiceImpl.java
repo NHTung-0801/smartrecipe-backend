@@ -51,7 +51,7 @@ public class AisleServiceImpl implements AisleService {
     }
 
     @Override
-    @CacheEvict(value = {"aisles", "aisle"}, allEntries = true)
+    @CacheEvict(value = {"aisles", "aisle", "ingredients_by_aisle", "ingredient", "ingredients_search"}, allEntries = true)
     public AisleResponse updateAisle(Integer id, String name) {
         Aisle aisle = aisleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quầy hàng với ID: " + id));
@@ -61,7 +61,7 @@ public class AisleServiceImpl implements AisleService {
     }
 
     @Override
-    @CacheEvict(value = {"aisles", "aisle"}, allEntries = true)
+    @CacheEvict(value = {"aisles", "aisle", "ingredients_by_aisle", "ingredient", "ingredients_search"}, allEntries = true)
     public void deleteAisle(Integer id) {
         if (!aisleRepository.existsById(id)) {
             throw new ResourceNotFoundException("Không tìm thấy quầy hàng với ID: " + id);
