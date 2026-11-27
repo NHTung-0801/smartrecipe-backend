@@ -39,6 +39,9 @@ public class AiSuggestResponse {
     /** Độ khó: EASY, MEDIUM, HARD */
     private String difficulty;
 
+    /** Dinh dưỡng ước tính cho toàn bộ món ăn (theo baseServings khẩu phần) */
+    private NutritionItem nutrition;
+
     /** Danh sách nguyên liệu */
     private List<IngredientItem> ingredients;
 
@@ -47,6 +50,17 @@ public class AiSuggestResponse {
 
     /** User có thể lưu thành công thức không (luôn true nếu gọi thành công) */
     private boolean canSave;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class NutritionItem {
+        private Integer calories;
+        private Integer protein;
+        private Integer carbs;
+        private Integer fat;
+    }
 
     @Data
     @Builder

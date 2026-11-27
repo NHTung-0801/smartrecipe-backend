@@ -8,6 +8,7 @@ import com.smartrecipe.smartrecipe_backend.dto.response.ApiResponse;
 import com.smartrecipe.smartrecipe_backend.dto.response.RecipeResponse;
 import com.smartrecipe.smartrecipe_backend.exception.ResourceNotFoundException;
 import com.smartrecipe.smartrecipe_backend.repository.UserRepository;
+import com.smartrecipe.smartrecipe_backend.service.AiGenerationLock;
 import com.smartrecipe.smartrecipe_backend.service.AiService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,7 @@ public class AiController {
 
     private final AiService aiService;
     private final UserRepository userRepository;
+    private final AiGenerationLock generationLock;
 
     private Long getUserId(Principal principal) {
         return userRepository.findByUsername(principal.getName())
@@ -37,7 +39,7 @@ public class AiController {
     @GetMapping("/suggest/pantry")
     public ResponseEntity<ApiResponse<AiSuggestResponse>> suggestFromPantry(Principal principal) {
         Long userId = getUserId(principal);
-        AiSuggestResponse result = aiService.suggestFromPantry(userId);
+        AiSuggestResponse result = generationLock.withLock(userId, () -> aiService.suggestFromPantry(userId));
         return ResponseEntity.ok(ApiResponse.success(result, "Gợi ý công thức thành công!"));
     }
 
@@ -49,7 +51,8 @@ public class AiController {
             Principal principal,
             @RequestBody AiSuggestRequest request) {
         Long userId = getUserId(principal);
-        AiSuggestResponse result = aiService.suggestFromInput(userId, request.getIngredients());
+        AiSuggestResponse result = generationLock.withLock(userId,
+                () -> aiService.suggestFromInput(userId, request.getIngredients()));
         return ResponseEntity.ok(ApiResponse.success(result, "Gợi ý công thức thành công!"));
     }
 

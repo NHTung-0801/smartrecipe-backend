@@ -126,18 +126,6 @@ public class AiServiceImpl implements AiService {
                          UserRepository userRepository,
                          ObjectMapper objectMapper,
                          IngredientRepository ingredientRepository,
-                         RecipeService recipeService) {
-        this(geminiClient, geminiConfig, pantryService, aiLogRepository, userRepository, objectMapper, ingredientRepository, recipeService, null);
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    public AiServiceImpl(GeminiClient geminiClient,
-                         GeminiConfig geminiConfig,
-                         PantryService pantryService,
-                         AiSuggestionLogRepository aiLogRepository,
-                         UserRepository userRepository,
-                         ObjectMapper objectMapper,
-                         IngredientRepository ingredientRepository,
                          RecipeService recipeService,
                          com.smartrecipe.smartrecipe_backend.service.UnitNormalizationService unitNormalizationService) {
         this.geminiClient = geminiClient;
@@ -164,10 +152,12 @@ public class AiServiceImpl implements AiService {
 
         List<PantryResponse> allItems = pantryMap.values().stream()
                 .flatMap(List::stream)
+                .filter(item -> !"EXPIRED".equalsIgnoreCase(item.getStatus())
+                        && (item.getDaysUntilExpiry() == null || item.getDaysUntilExpiry() >= 0))
                 .collect(Collectors.toList());
 
         if (allItems.isEmpty()) {
-            throw new BadRequestException("Tủ nguyên liệu của bạn đang trống. Hãy thêm nguyên liệu trước khi gợi ý.");
+            throw new BadRequestException("Tủ nguyên liệu của bạn đang trống hoặc chỉ còn nguyên liệu đã hết hạn. Hãy thêm nguyên liệu tươi mới trước khi gợi ý.");
         }
 
         // 3. Sắp xếp: sắp hết hạn lên trước
@@ -257,6 +247,12 @@ public class AiServiceImpl implements AiService {
         // 3. Match Ingredients
         List<RecipeIngredientRequest> ingredientRequests = new ArrayList<>();
         for (AiSuggestResponse.IngredientItem item : aiResponse.getIngredients()) {
+            if (item.getAmount() == null || item.getAmount().signum() <= 0) {
+                throw new BadRequestException("Số lượng nguyên liệu phải lớn hơn 0: " + item.getIngredientName());
+            }
+            if (item.getUnit() == null || item.getUnit().isBlank()) {
+                throw new BadRequestException("Đơn vị nguyên liệu không được để trống: " + item.getIngredientName());
+            }
             RecipeIngredientRequest req = RecipeIngredientRequest.builder()
                     .ingredientName(item.getIngredientName())
                     .amount(item.getAmount())
@@ -269,22 +265,14 @@ public class AiServiceImpl implements AiService {
                 req.setIngredientId(matched.getId());
                 // Dùng baseUnit của nguyên liệu trong DB, nhưng PHẢI quy đổi số lượng (amount) sang baseUnit
                 // nếu đơn vị của AI khác với baseUnit (ví dụ: "2 quả cà chua" -> 200g, "1 muỗng cà phê" -> 5g).
-                BigDecimal amount = item.getAmount();
-                if (item.getUnit() != null && !item.getUnit().equalsIgnoreCase(matched.getBaseUnit())
-                        && unitNormalizationService != null) {
-                    try {
-                        amount = unitNormalizationService.toBaseUnit(item.getAmount(), item.getUnit(), matched);
-                    } catch (Exception e) {
-                        log.warn("Không thể quy đổi đơn vị '{}' sang '{}' cho '{}': {}",
-                                item.getUnit(), matched.getBaseUnit(), matched.getName(), e.getMessage());
-                    }
-                }
+                BigDecimal amount = item.getUnit().equalsIgnoreCase(matched.getBaseUnit())
+                        ? item.getAmount()
+                        : unitNormalizationService.toBaseUnit(item.getAmount(), item.getUnit(), matched);
                 req.setAmount(amount);
                 req.setUnit(matched.getBaseUnit());
             } else {
-                // Chưa có trong DB -> tạo mới với dinh dưỡng từ AI (để không làm sai tính toán).
-                // baseUnit luôn 'g': đơn vị AI trả về ("củ", "quả", "muỗng") không nằm
-                // trong unit_conversions nên sẽ làm chức năng trừ kho vỡ về sau.
+                // Chưa có trong DB -> tạo nguyên liệu với baseUnit 'g', rồi quy đổi
+                // số lượng AI trả về để kho và dinh dưỡng dùng cùng một đơn vị.
                 BigDecimal cal = item.getCaloriesPer100g() != null ? item.getCaloriesPer100g() : BigDecimal.ZERO;
                 BigDecimal pro = item.getProtein() != null ? item.getProtein() : BigDecimal.ZERO;
                 BigDecimal fat = item.getFat() != null ? item.getFat() : BigDecimal.ZERO;
@@ -298,10 +286,13 @@ public class AiServiceImpl implements AiService {
                         .carbs(carb)
                         .build();
                 Ingredient savedIngredient = ingredientRepository.save(newIngredient);
+                req.setIngredientId(savedIngredient.getId());
+                req.setAmount(item.getUnit().equalsIgnoreCase("g")
+                        ? item.getAmount()
+                        : unitNormalizationService.toBaseUnit(item.getAmount(), item.getUnit(), savedIngredient));
+                req.setUnit("g");
                 log.warn("AI tạo nguyên liệu mới chưa có trong DB: id={} name='{}' cal={} pro={} fat={} carb={}",
                         savedIngredient.getId(), savedIngredient.getName(), cal, pro, fat, carb);
-                req.setIngredientId(savedIngredient.getId());
-                req.setUnit("g");
             }
             ingredientRequests.add(req);
         }
@@ -510,8 +501,24 @@ public class AiServiceImpl implements AiService {
                             .ingredientName(item.path("ingredientName").asText())
                             .amount(new BigDecimal(item.path("amount").asText("0")))
                             .unit(item.path("unit").asText(""))
+                            .caloriesPer100g(parseOptionalDecimal(item, "caloriesPer100g"))
+                            .protein(parseOptionalDecimal(item, "protein"))
+                            .carbs(parseOptionalDecimal(item, "carbs"))
+                            .fat(parseOptionalDecimal(item, "fat"))
                             .build());
                 }
+            }
+
+            // Parse dish-level nutrition
+            AiSuggestResponse.NutritionItem nutrition = null;
+            JsonNode nutNode = root.path("nutrition");
+            if (nutNode.isObject()) {
+                nutrition = AiSuggestResponse.NutritionItem.builder()
+                        .calories(nutNode.path("calories").asInt(0))
+                        .protein(nutNode.path("protein").asInt(0))
+                        .carbs(nutNode.path("carbs").asInt(0))
+                        .fat(nutNode.path("fat").asInt(0))
+                        .build();
             }
 
             // Parse steps
@@ -533,6 +540,7 @@ public class AiServiceImpl implements AiService {
                     .prepTime(root.path("prepTime").asInt(10))
                     .cookTime(root.path("cookTime").asInt(15))
                     .difficulty(root.path("difficulty").asText("EASY"))
+                    .nutrition(nutrition)
                     .ingredients(ingredients)
                     .steps(steps)
                     .build();
@@ -542,6 +550,15 @@ public class AiServiceImpl implements AiService {
             log.error("Failed to parse AI response JSON: {}", e.getMessage());
             throw new AiServiceException("Không thể phân tích kết quả từ AI. Vui lòng thử lại.", e);
         }
+    }
+
+    private BigDecimal parseOptionalDecimal(JsonNode node, String fieldName) {
+        JsonNode field = node.get(fieldName);
+        if (field == null || field.isNull()) {
+            return null;
+        }
+        String text = field.asText("").trim();
+        return text.isEmpty() ? null : new BigDecimal(text);
     }
 
     /**
