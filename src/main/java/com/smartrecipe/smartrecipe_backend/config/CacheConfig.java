@@ -69,6 +69,8 @@ public class CacheConfig implements CachingConfigurer {
                 .withCacheConfiguration("unit_conversions", masterDataConfig)
                 .withCacheConfiguration("unit_conversions_by_ingredient", masterDataConfig)
                 .withCacheConfiguration("unit_conversions_generic", masterDataConfig)
+                // Explore CMS
+                .withCacheConfiguration("explore_cms", masterDataConfig)
                 .build();
     }
 

@@ -33,6 +33,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -354,6 +356,23 @@ public class RecipeServiceImpl implements RecipeService {
     @Transactional(readOnly = true)
     public Page<RecipeSummaryResponse> getPublicRecipes(int page, int size) {
         return getPublicRecipes(page, size, "createdAt");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RecipeSummaryResponse> getPublicRecipesByIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Recipe> byId = recipeRepository.findAllById(ids).stream()
+                .filter(recipe -> recipe.getStatus() == RecipeStatus.PUBLIC)
+                .collect(Collectors.toMap(Recipe::getId, recipe -> recipe));
+
+        return ids.stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .map(this::mapToSummaryResponse)
+                .collect(Collectors.toList());
     }
 
     @Override

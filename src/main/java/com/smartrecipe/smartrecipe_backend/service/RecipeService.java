@@ -43,6 +43,7 @@ public interface RecipeService {
     // Public Recipes (Explore)
     Page<RecipeSummaryResponse> getPublicRecipes(int page, int size, String sortBy);
     Page<RecipeSummaryResponse> getPublicRecipes(int page, int size);
+    List<RecipeSummaryResponse> getPublicRecipesByIds(List<Long> ids);
 
     // Search
     Page<RecipeSummaryResponse> searchRecipes(RecipeSearchRequest request, int page, int size);
