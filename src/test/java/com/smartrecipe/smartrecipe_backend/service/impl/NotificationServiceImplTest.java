@@ -1,5 +1,8 @@
 package com.smartrecipe.smartrecipe_backend.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartrecipe.smartrecipe_backend.config.AppConfig;
+import com.smartrecipe.smartrecipe_backend.dto.response.NotificationResponse;
 import com.smartrecipe.smartrecipe_backend.entity.Notification;
 import com.smartrecipe.smartrecipe_backend.entity.User;
 import com.smartrecipe.smartrecipe_backend.enums.NotificationType;
@@ -10,9 +13,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -68,5 +75,30 @@ class NotificationServiceImplTest {
                 NotificationType.NEW_FOLLOWER,
                 "Actor đã theo dõi bạn"
         )).doesNotThrowAnyException();
+    }
+
+    @Test
+    void getNotificationsSerializesCreatedAtAsUtcIsoWithZ() throws Exception {
+        Instant createdAt = Instant.parse("2026-11-28T14:20:00Z");
+        Notification notification = Notification.builder()
+                .id(77L)
+                .recipient(recipient)
+                .actor(actor)
+                .type(NotificationType.NEW_FOLLOWER)
+                .message("Actor đã bắt đầu theo dõi bạn")
+                .isRead(false)
+                .createdAt(createdAt)
+                .build();
+        when(notificationRepository.findByRecipientIdOrderByCreatedAtDesc(recipient.getId(), PageRequest.of(0, 10)))
+                .thenReturn(List.of(notification));
+
+        List<NotificationResponse> results = service.getNotifications(recipient.getId(), 0, 10);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).getCreatedAt()).isEqualTo(createdAt);
+
+        ObjectMapper mapper = new AppConfig().objectMapper();
+        String json = mapper.writeValueAsString(results.get(0));
+        assertThat(json).contains("\"createdAt\":\"2026-11-28T14:20:00Z\"");
     }
 }

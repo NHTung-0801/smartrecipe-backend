@@ -1,6 +1,9 @@
 package com.smartrecipe.smartrecipe_backend.service.impl;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartrecipe.smartrecipe_backend.config.AppConfig;
 import com.smartrecipe.smartrecipe_backend.dto.request.CommentRequest;
+import com.smartrecipe.smartrecipe_backend.dto.response.CommentResponse;
 import com.smartrecipe.smartrecipe_backend.entity.Recipe;
 import com.smartrecipe.smartrecipe_backend.entity.RecipeComment;
 import com.smartrecipe.smartrecipe_backend.entity.User;
@@ -15,8 +18,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -71,5 +77,31 @@ class CommentServiceImplTest {
                 .hasMessageContaining("không có quyền xóa");
 
         verify(commentRepository, never()).delete(any());
+    }
+
+    @Test
+    void getCommentsSerializesTimestampsAsUtcIsoWithZ() throws Exception {
+        Instant createdAt = Instant.parse("2026-11-28T14:20:00Z");
+        Recipe recipe = Recipe.builder().id(10L).author(recipeAuthor).build();
+        RecipeComment comment = RecipeComment.builder()
+                .id(100L)
+                .user(commentOwner)
+                .recipe(recipe)
+                .content("Món này ngon quá")
+                .createdAt(createdAt)
+                .updatedAt(createdAt)
+                .build();
+        when(recipeRepository.existsById(10L)).thenReturn(true);
+        when(commentRepository.findByRecipeIdAndParentIsNullOrderByCreatedAtDesc(10L))
+                .thenReturn(List.of(comment));
+
+        List<CommentResponse> results = service.getCommentsByRecipeId(10L);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.get(0).getCreatedAt()).isEqualTo(createdAt);
+
+        ObjectMapper mapper = new AppConfig().objectMapper();
+        String json = mapper.writeValueAsString(results.get(0));
+        assertThat(json).contains("\"createdAt\":\"2026-11-28T14:20:00Z\"");
     }
 }
