@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -103,8 +104,7 @@ public class IngredientServiceImpl implements IngredientService {
             ingredient.setAisle(aisle);
         }
 
-        Ingredient saved = ingredientRepository.save(ingredient);
-        return mapToResponse(saved);
+        return saveOrFetchExistingByName(ingredient, request.getName().trim());
     }
 
     @Override
@@ -143,9 +143,19 @@ public class IngredientServiceImpl implements IngredientService {
             ingredient.setAisle(aisle);
         }
 
-        Ingredient saved = ingredientRepository.save(ingredient);
-        log.warn("User tự thêm nguyên liệu chưa có dinh dưỡng: id={} name='{}'", saved.getId(), saved.getName());
-        return mapToResponse(saved);
+        log.warn("User tự thêm nguyên liệu chưa có dinh dưỡng: name='{}'", name);
+        return saveOrFetchExistingByName(ingredient, name);
+    }
+
+    private IngredientResponse saveOrFetchExistingByName(Ingredient ingredient, String name) {
+        try {
+            Ingredient saved = ingredientRepository.save(ingredient);
+            return mapToResponse(saved);
+        } catch (DataIntegrityViolationException ex) {
+            return ingredientRepository.findFirstByNameIgnoreCase(name)
+                    .map(this::mapToResponse)
+                    .orElseThrow(() -> ex);
+        }
     }
 
     @Override

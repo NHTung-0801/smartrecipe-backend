@@ -58,7 +58,7 @@ class PantryServiceImplTest {
         LocalDate expiry = LocalDate.of(2026, 9, 1);
         UserPantry existing = lot(20L, expiry, "500");
         PantryRequest request = request(expiry, "1", "kg");
-        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         when(ingredientRepository.findById(11L)).thenReturn(Optional.of(ingredient));
         when(unitNormalizationService.toBaseUnit(new BigDecimal("1"), "kg", ingredient))
                 .thenReturn(new BigDecimal("1000"));
@@ -69,6 +69,7 @@ class PantryServiceImplTest {
         PantryResponse response = service.addOrUpdateItem(7L, request);
 
         assertThat(response.getQuantityAvailable()).isEqualByComparingTo("1500");
+        verify(userRepository).findByIdForUpdate(7L);
         verify(pantryRepository).save(existing);
     }
 
@@ -76,7 +77,7 @@ class PantryServiceImplTest {
     void addCreatesSeparateLotWhenExpiryDiffers() {
         LocalDate expiry = LocalDate.of(2026, 9, 2);
         PantryRequest request = request(expiry, "250", "g");
-        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         when(ingredientRepository.findById(11L)).thenReturn(Optional.of(ingredient));
         when(unitNormalizationService.toBaseUnit(new BigDecimal("250"), "g", ingredient))
                 .thenReturn(new BigDecimal("250"));
@@ -117,7 +118,7 @@ class PantryServiceImplTest {
         existing.setLowStockThreshold(new BigDecimal("100"));
         PantryRequest request = request(existing.getExpiryDate(), "200", "g");
         request.setLowStockThreshold(null);
-        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
         when(ingredientRepository.findById(11L)).thenReturn(Optional.of(ingredient));
         when(unitNormalizationService.toBaseUnit(new BigDecimal("200"), "g", ingredient))
                 .thenReturn(new BigDecimal("200"));
