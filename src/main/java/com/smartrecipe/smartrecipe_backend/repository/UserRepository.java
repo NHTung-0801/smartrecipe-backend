@@ -2,11 +2,9 @@ package com.smartrecipe.smartrecipe_backend.repository;
 
 import com.smartrecipe.smartrecipe_backend.entity.User;
 import com.smartrecipe.smartrecipe_backend.enums.Role;
-import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -34,8 +32,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     long countByCreatedAtAfter(LocalDateTime date);
 
-    /** Khóa dòng user để tuần tự hóa các thao tác thêm nguyên liệu vào tủ lạnh, tránh race condition tạo trùng. */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT u FROM User u WHERE u.id = :id")
+    /**
+     * Khóa dòng user để tuần tự hóa các thao tác thêm nguyên liệu vào tủ lạnh, tránh race condition tạo trùng.
+     * Dùng native SQL {@code FOR UPDATE} thay vì {@code @Lock(PESSIMISTIC_WRITE)} vì Hibernate 7 sinh
+     * {@code FOR UPDATE OF u1_0} không tương thích TiDB Cloud ("Table 'smart_recipe_db.u1_0' doesn't exist").
+     */
+    @Query(value = "SELECT * FROM users WHERE id = :id FOR UPDATE", nativeQuery = true)
     Optional<User> findByIdForUpdate(@Param("id") Long id);
 }
